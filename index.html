@@ -7,6 +7,19 @@ article{background:#1b252a;border-radius:18px;margin:12px 0;padding:15px}button,
 canvas,video{display:block;max-width:100%;max-height:52vh;margin:12px auto;border-radius:6px}canvas{touch-action:manipulation}textarea{width:100%;font:14px monospace;margin:10px 0}p{color:#bdcbd0;margin:8px 0;font-size:14px}[hidden]{display:none}summary{cursor:pointer}input[type=range]{width:100%;accent-color:#aff3ce}output{color:#ffd696;font-size:14px}
 </style>
 <header><h1>Stillroom</h1><small>● LOCAL STUDIO</small></header>
+<article>
+<b>CREATE · LOCAL ILLUSTRATION</b>
+<p>Describe a scene or change one detail of a generated picture. Only the supported words below affect the result.</p>
+<textarea id=words rows=3 aria-label="Scene prompt">A brass observatory with a teal dome on a snowy island at sunrise, viewed from a boat</textarea>
+<section><button id=make class=primary>New image</button><button id=revise>Change scene</button></section>
+<p>New image starts a fresh project. Save first.</p>
+<section><button id=example>Fox example</button><button id=storm>Storm edit</button>Seed <input id=seed aria-label="Seed" style="width:76px;padding:9px" type=number min=0 max=999999 value=42></section>
+<details><summary>Supported words &amp; limits</summary>
+<p>Pick one subject — observatory, lighthouse, cabin, fox or robot. Add sunrise, sunset or night, snow, storm, rain or clear, and optionally a boat or no boat. Choose left, center or right, small or large, poster or ink. A color sets the roof, dome, band or scarf — teal, red, blue, gold, purple, green, white, pink or orange. Brass observatory walls are fixed.</p>
+<p>To edit, replace the text with a change like “make the scarf red” or “night without a boat” and tap Change scene. Seed applies to new projects. This offline renderer uses rules and drawing code. It cannot interpret arbitrary prompts or edit imported photos by text.</p></details>
+<p id=planText aria-live=polite></p>
+</article>
+
 <article><section><label>Open media<input hidden id=file type=file accept="image/*,video/*"></label><button id=demo>NASA sample</button><label>Resume<input hidden id=resume type=file accept=".json"></label></section>
 <p>Photo, GIF or video · Save your project before switching sources.</p>
 <video hidden controls playsinline muted id=movie></video>
@@ -41,13 +54,14 @@ Ground shadow <input id=shadow type=range min=0 max=1 step=.01 value=.55></p>
 <script>
 const $=id=>document.getElementById(id),v=$('view'),ctx=v.getContext('2d'),movie=$('movie'),slider=$('slider')
 let source,bg,steps=[],pos=0,points=null,decoder,url,original=false
-const initial={pose:[0,0,0,0],scene:'original',mask:[],light:1,color:1,sharp:0,scale:1,refine:true,fine:true,match:.55,depth:.55,shadow:.55,glass:null}
+const initial={plan:null,pose:[0,0,0,0],scene:'original',mask:[],light:1,color:1,sharp:0,scale:1,refine:true,fine:true,match:.55,depth:.55,shadow:.55,glass:null}
 function note(s){$('statusLine').textContent=s}
 function on(id,fn,event='onclick'){$(id)[event]=async()=>{try{await fn()}catch(e){note(e.message)}}}
 function check(x,msg='Invalid recipe'){if(!x)throw Error(msg)}
 function valid(r){
  check(r && Object.keys(r).every(k=>Object.hasOwn(initial,k)))
  check(['original','clear','night','dusk','asset'].includes(r.scene))
+ if(r.plan!=null)validatePlan(r.plan)
  check(r.pose===undefined||(Array.isArray(r.pose)&&r.pose.length===4&&r.pose.every((x,i)=>Number.isInteger(x)&&Math.abs(x)<=(i%2?130:90))),'Invalid pose')
  check(r.fine===undefined||typeof r.fine==='boolean')
  for(const key of ['match','shadow','depth'])check(r[key]===undefined||(Number.isFinite(r[key])&&r[key]>=0&&r[key]<=1))
@@ -400,7 +414,9 @@ function poseRaster(input,angles){
 function paint(){
  const base=source,angles=steps[pos]?.pose
  try{
-  if(base&&!original&&angles?.some(Boolean))source=poseRaster(base,angles)
+  const plan=steps[pos]?.plan
+  if(plan&&!original&&plan!==steps[0]?.plan)source=providers[plan.provider].render(plan)
+  if(base&&!original&&angles?.some(Boolean))source=poseRaster(source,angles)
   renderFrame()
  }finally{source=base}
 }
@@ -430,8 +446,11 @@ function renderFrame(){
  if(points){path(points);ctx.strokeStyle='#42ffce';ctx.lineWidth=w/220;ctx.stroke();ctx.fillStyle='white';for(let [x,y] of points)ctx.fillRect(x*w-w/150,y*h-w/150,w/75,w/75)}
  note(points?points.length+' points · Tap subject edges':(original?'Reference':'Edit '+pos)+' · '+w+' × '+h+' · '+Math.round(performance.now()-t)+' ms dispatch')
 }
-function select(i){sliders(steps[i].pose||initial.pose);glassPoints=null;pos=i;for(const key of ['match','depth','shadow'])$(key).value=steps[i][key]??.55;$('edges').value=steps[i].refine===false?'hard':'auto';points=null;original=false;$('historyList').value=i;$('scene').value=steps[i].scene==='original'?'dusk':steps[i].scene;paint()}
-function list(i){$('historyList').replaceChildren(...steps.map((r,j)=>new Option(j+' · '+(r.pose?.some(Boolean)?'pose':r.scene),j)));select(i)}
+function select(i){
+ const plan=steps[i].plan
+ $('planText').textContent=plan?[plan.subject,plan.accent,plan.time,plan.weather,plan.size,plan.position,plan.style,plan.boat?'boat':'no boat','seed '+plan.seed].join(' · '):''
+ sliders(steps[i].pose||initial.pose);glassPoints=null;pos=i;for(const key of ['match','depth','shadow'])$(key).value=steps[i][key]??.55;$('edges').value=steps[i].refine===false?'hard':'auto';points=null;original=false;$('historyList').value=i;$('scene').value=steps[i].scene==='original'?'dusk':steps[i].scene;paint()}
+function list(i){$('historyList').replaceChildren(...steps.map((r,j)=>new Option(j+' · '+(r.plan?r.plan.subject+' '+r.plan.weather:r.pose?.some(Boolean)?'pose':r.scene),j)));select(i)}
 function commit(r){check(source,'Open media first');valid(r);check(r.scene!=='asset'||bg,'Load backdrop first');steps.push(r);list(steps.length-1)}
 function start(c){source=c;bg=null;steps=[initial];list(0)}
 function closeMedia(){movie.pause();movie.removeAttribute('src');movie.load();if(url)URL.revokeObjectURL(url);decoder?.close();decoder=null;movie.hidden=$('grab').hidden=$('frames').hidden=true}
@@ -525,4 +544,191 @@ on('checkPose',async()=>{
 for(const [i,id] of ['waveFile','restFile','sheetFile'].entries()){
  on(id,()=> (i===2?$('sheet'):reportImages[i]).toBlob(blob=>download(blob,id+'.png')))
 }
+// Provider boundary: parse words into data, validate, then render a canvas locally.
+const swatches={teal:'#169b99',red:'#e4463e',blue:'#4280d1',gold:'#f5b842',purple:'#9764ca',green:'#629847',white:'#f4f3de',pink:'#ed7c99',orange:'#ef762e'}
+const choices={subject:['observatory','lighthouse','cabin','fox','robot'],time:['sunrise','sunset','night'],weather:['clear','storm','rain','snow'],position:['left','center','right'],size:['small','medium','large'],style:['poster','ink'],accent:Object.keys(swatches)}
+function validatePlan(p){
+ check(p&&p.provider==='coast1'&&Number.isInteger(p.seed)&&p.seed>=0&&p.seed<=999999&&typeof p.boat==='boolean','Invalid scene settings')
+ for(const key in choices)check(choices[key].includes(p[key]),'Invalid '+key)
+ check(Object.keys(p).every(k=>Object.hasOwn(choices,k)||['seed','provider','boat'].includes(k)),'Unknown setting')
+ return p
+}
+function interpret(text,base){
+ const tokens=text.toLowerCase().match(/[a-z]+/g)||[]
+ const patch={}
+ for(const token of tokens){
+  const word=({snowy:'snow',snowing:'snow',rainy:'rain',raining:'rain',stormy:'storm',dawn:'sunrise',dusk:'sunset',nighttime:'night',sunny:'clear',centre:'center',cottage:'cabin',scarlet:'red'})[token]||token
+  for(const k in choices)if(choices[k].includes(word))patch[k]=word
+  if(word==='boat')patch.boat=true
+ }
+ if(/\b(no|without|remove) (the |a )?boat\b/i.test(text))patch.boat=false
+ if(/\b(no|without|remove) (the )?(snow|rain|storm)\b/i.test(text))patch.weather='clear'
+ check(base||patch.subject,'Choose a supported subject first.')
+ check(Object.keys(patch).length,'No supported words found.')
+ const p=validatePlan({...{provider:'coast1',seed:Number($('seed').value),boat:false,time:'sunrise',weather:'clear',position:'center',size:'medium',style:'poster',accent:'teal'},...base,...patch})
+ check(!base||Object.keys(patch).some(k=>base[k]!==p[k]),'No recognized change. Try a different weather, color or time.')
+ return p
+}
+function randomStream(n){return ()=>{n=(Math.imul(1664525,n)+1013904223)>>>0;return n/4294967296}}
+function coast(p){
+ const c=document.createElement('canvas');c.width=1280;c.height=1024
+ const g=c.getContext('2d'),ink='#102638',paper='#fff0cf',accent=swatches[p.accent]
+ const night=p.time==='night',snow=p.weather==='snow',wet=['rain','storm'].includes(p.weather),storm=p.weather==='storm'
+ const sky=storm?['#10192c','#4f6575','#b9abab']:wet?['#344355','#77959b','#eac4a4']:night?['#08122c','#245079','#74c9bf']:p.time==='sunset'?['#3b2659','#cf5571','#ffb25f']:['#387199','#f69b79','#ffe2a0']
+ function grad(y,h,...stops){const a=g.createLinearGradient(0,y,0,y+h);stops.forEach((s,i)=>a.addColorStop(i/(stops.length-1),s));return a}
+ function rect(x,y,w,h,f,r=0){g.fillStyle=f;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+ function oval(x,y,w,h,f){g.fillStyle=f;g.beginPath();g.ellipse(x,y,w,h,0,0,7);g.fill()}
+ function path(d,f){g.fillStyle=f;g.fill(new Path2D(d))}
+ function stroke(d,f,w){g.strokeStyle=f;g.lineWidth=w;g.stroke(new Path2D(d))}
+ function line(x,y,X,Y,f,w){stroke('M'+x+' '+y+'L'+X+' '+Y,f,w)}
+ const sun=p.position==='left'?952:302
+ let rand=randomStream(p.seed)
+ rect(0,0,1280,735,grad(0,720,...sky))
+ if(night)for(let i=0;i<290;i++)oval(rand()*1280,rand()*485,rand()*2+.5,1.4,paper)
+ if(!wet){
+  for(let i=6;i>0;i--)oval(sun,307,105+i*20,105+i*20,'#fff2be0b')
+  oval(sun,307,110,110,night?'#c1ffff':'#ffefb2')
+ }
+ for(let i=0;i<44;i++){
+  const x=rand()*1400-60,y=rand()*410+50
+  oval(x,y,40+rand()*270,2+rand()*(wet?34:6),wet?'#15284036':'#ffdec631')
+ }
+ if(storm)stroke('M260 0L327 113L276 159L363 246L316 227L372 390L290 212L330 220L253 161L310 111Z','#efffff',4)
+ rand=randomStream(p.seed+33)
+ for(let j=0;j<3;j++){
+  let d='M0 740'
+  for(let x=0;x<=1300;x+=13){
+   const y=480+75*j+Math.sin(x*.011+j*7)*54+Math.cos(x*.028+j)*23+rand()*20
+   d+='L'+x+' '+y
+  }
+  path(d+'L1300 740Z',[night?'#45658a':'#997283','#455769','#28495c'][j])
+ }
+ rect(0,710,1280,314,grad(710,314,wet?'#758d95':night?'#458896':'#efa77b','#286177',ink))
+ for(let i=0;i<800;i++){
+  const y=710+rand()*314,x=rand()*1280
+  rect(x,y,rand()*92,rand()*3+1,Math.abs(x-sun)<rand()*160&&!wet?'#ffe6a993':i%2?'#c4fafa36':'#10273c45')
+ }
+ const cx={left:420,center:640,right:860}[p.position],scale={small:.81,medium:1,large:1.19}[p.size]
+ g.save();g.translate(cx,0)
+ oval(0,788,406,16,'#0b2333ad')
+ path('M-412 766L-371 715L-294 696L-220 632L-86 606L62 613L194 641L245 686L330 698L405 771L270 788L-321 787Z',ink)
+ path('M-379 723L-299 691L-228 629L-93 598L62 603L199 633L256 682L345 701L390 751L289 704L153 683L37 654L-110 658L-240 687Z',snow?'#cbe5ec':'#43736a')
+ rand=randomStream(p.seed+77)
+ for(let i=0;i<46;i++){
+  const x=(i%2?1:-1)*(157+rand()*193),y=630+Math.abs(x)*.31,h=38+rand()*155
+  line(x,y,x,y-h,ink,4)
+  for(let k=0;k<4;k++){
+   const top=y-h+k*h*.15,bottom=top+h*.43,r=h*(.09+.031*k)
+   path('M'+x+' '+top+'L'+(x-r)+' '+bottom+'H'+(x+r)+'Z',k%2?'#173a41':'#205057')
+   if(snow)line(x,top,x-r,bottom,'#c4e3ec',3)
+  }
+ }
+ g.translate(0,650);g.scale(scale,scale)
+ oval(0,12,177,19,'#09192c96')
+ const glow='#ffd36c',shade='#142c40',gold='#c7793f'
+ function windowAt(x,y){rect(x-4,y-4,34,56,shade,13);rect(x,y,26,48,glow,10);line(x+13,y,x+13,y+48,shade,3);line(x,y+24,x+26,y+24,shade,3)}
+ function roof(d){path(d,accent);if(snow)stroke(d,'#e3f8ff',6)}
+ if(p.subject==='observatory'){
+  rect(-145,-213,290,213,grad(-213,213,'#8b4a36','#e9a94e','#af6038'),8)
+  rect(62,-211,74,210,'#552f3460')
+  for(let x=-122;x<140;x+=44)rect(x,-200,4,200,'#ffe49a70')
+  for(let x=-105;x<=105;x+=62)windowAt(x,-157)
+  rect(-31,-69,62,70,shade,25);rect(-20,-58,40,59,'#643d32',18)
+  for(const y of [-207,-90,-14])rect(-157,y,314,14,ink,4)
+  g.save();g.translate(-32,-308);g.rotate(.59)
+  rect(-247,-26,258,52,shade,6);rect(-232,-19,226,30,glow)
+  for(const x of [-244,-190,-114])rect(x,-33,16,66,gold,4)
+  g.restore()
+  roof('M-153 -220A153 153 0 0 1 153 -220Z')
+  for(let k=-2;k<=2;k++)stroke('M0 -373 Q'+(k*70)+' -350 '+(k*64)+' -220','#132f438c',6)
+  path('M0 -373 Q126 -339 106 -220H153 A153 153 0 0 0 0 -373','#061a374a')
+  rect(-167,-228,334,20,ink,6);oval(0,-377,15,10,glow)
+ }else if(p.subject==='lighthouse'){
+  path('M-57 -386H57L98 0H-98Z',paper)
+  path('M-66 -308H66L74 -228H-74ZM-82 -158H82L91 -77H-91Z',accent)
+  path('M19 -386H57L98 0H32Z','#15264a45')
+  rect(-74,-467,148,86,shade);rect(-61,-455,122,64,glow)
+  for(let x=-41;x<50;x+=41)rect(x,-461,6,73,ink)
+  roof('M-92 -467L0 -533L92 -467Z');rect(-98,-392,196,13,ink)
+  windowAt(-13,-210);rect(-25,-61,50,61,ink,19)
+ }else if(p.subject==='cabin'){
+  rect(-156,-180,312,180,gold)
+  for(let y=-165;y<0;y+=17)rect(-156,y,312,4,'#713e31')
+  rect(78,-295,40,140,shade);roof('M-202 -158L0 -313L202 -158Z')
+  path('M-115 -158L0 -250L115 -158Z',shade);oval(0,-193,22,22,glow)
+  rect(-28,-109,56,109,shade);windowAt(-103,-118);windowAt(77,-118)
+ }else{
+  const fox=p.subject==='fox',fur=fox?'#de6633':'#57798a',trim=fox?'#ffda9b':'#b8d5d4'
+  if(fox){
+   path('M32 0Q290 22 231 -193Q199 -125 122 -133Q33 -142 32 0',fur)
+   path('M232 -193Q260 -109 221 -47L170 -132Q212 -147 232 -193',paper)
+  }
+  for(const sign of [-1,1]){
+   rect(sign*50-28,-105,56,110,ink,24)
+   rect(sign*105-24,-194,48,143,fur,24)
+   oval(sign*105,-63,25,23,ink)
+  }
+  rect(-91,-230,182,182,fur,65);oval(0,-132,51,72,trim)
+  path('M-59 -219Q-154 -248 -234 -171L-193 -170L-220 -132Q-144 -136 -59 -188',accent)
+  if(fox){
+   for(const sign of [-1,1]){
+    g.save();g.scale(sign,1)
+    path('M41 -359L145 -478L133 -289Z',fur);path('M78 -355L124 -432L119 -329Z',shade);g.restore()
+   }
+   path('M-138 -311Q-126 -399 0 -399Q126 -399 138 -311L163 -261L0 -180L-163 -261Z',fur)
+   path('M-163 -261Q-81 -301 0 -215Q81 -301 163 -261L0 -180Z',paper)
+   path('M-22 -245H22L0 -220Z',ink)
+  }else{
+   line(0,-371,0,-457,ink,9);oval(0,-459,18,18,glow)
+   rect(-153,-403,306,203,trim,68);rect(-130,-371,260,142,ink,49)
+  }
+  const eye=52+randomStream(p.seed+9)()*20
+  for(const x of [-eye,eye]){
+   oval(x,-304,fox?13:18,fox?20:29,fox?ink:'#8efaea')
+   oval(x-4,-313,4,5,'#ffffff')
+  }
+  rect(-101,-209,202,41,accent,18);rect(38,-195,41,101,accent,10)
+  rect(38,-123,41,7,paper)
+ }
+ g.restore()
+ if(p.boat){
+  path('M0 1024V958L520 896H760L1280 958V1024L741 919H539Z','#a96b45')
+  path('M0 1024L534 914H746L1280 1024Z',ink)
+  for(let i=0;i<5;i++)rect(547-i*46,933+i*21,186+i*92,6,'#875840')
+ }
+ rand=randomStream(p.seed+120)
+ if(wet||snow)for(let i=0;i<760;i++){
+  const x=rand()*1280,y=rand()*1024
+  if(snow)oval(x,y,rand()*3+1,2,'#ffffffac')
+  else line(x,y,x-8,y+24,'#ddeff857',1.4)
+ }
+ const im=g.getImageData(0,0,1280,1024),d=im.data
+ rand=randomStream(p.seed+911)
+ for(let i=0;i<d.length;i+=4){
+  const v=(rand()-.5)*14
+  if(p.style==='ink'){
+   const l=Math.round((d[i]*.3+d[i+1]*.59+d[i+2]*.11)/51)/5
+   d[i]=12+l*238;d[i+1]=33+l*202;d[i+2]=51+l*149
+  }
+  for(let k=0;k<3;k++)d[i+k]+=v
+ }
+ g.putImageData(im,0,0)
+ return c
+}
+const providers={coast1:{parse:interpret,render:coast}}
+function createScene(edit){
+ const base=edit?steps[pos]?.plan:null
+ check(!edit||base,'Start with New image to create an editable scene.')
+ const plan=providers.coast1.parse($('words').value,base)
+ if(edit)commit({...steps[pos],plan})
+ else{
+  const pic=providers.coast1.render(plan)
+  closeMedia();source=pic;bg=null;steps=[{...initial,plan}];list(0)
+ }
+ v.scrollIntoView({block:'center'})
+}
+on('make',()=>createScene(false))
+on('revise',()=>createScene(true))
+on('example',()=>{$('words').value='A large fox with a red scarf at night in the snow'})
+on('storm',()=>{$('words').value='Change the weather to a storm';createScene(true)})
 </script></html>
