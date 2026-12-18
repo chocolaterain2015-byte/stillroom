@@ -14,7 +14,7 @@ canvas,video{display:block;max-width:100%;max-height:52vh;margin:12px auto;borde
 <button hidden id=grab>Capture still</button>
 <canvas hidden id=view></canvas><output id=statusLine aria-live=polite>Choose a reference to begin.</output>
 <section><button id=before>Compare</button><select aria-label=History id=historyList></select><button class=primary id=png>Save PNG</button></section></article>
-<article><b>PRIVATE POSE CHECK</b>
+<article><b>PRIVATE POSE CHECK · FIT 2</b>
 <p>Choose the uncropped T-pose to test both presets locally. Your open project stays intact.</p>
 <label>Test my T-pose<input hidden type=file accept="image/*" id=checkPose></label>
 <div hidden id=results><canvas id=sheet style="width:100%;height:auto"></canvas>
@@ -22,7 +22,7 @@ canvas,video{display:block;max-width:100%;max-height:52vh;margin:12px auto;borde
 <p id=metrics style="white-space:pre-line"></p>
 <p>Inspect the shoulders, hair and sleeve seams separately. Zero changes only covers the sampled areas.</p>
 <section><button id=waveFile>Save wave</button><button id=restFile>Save arms down</button><button id=sheetFile>Save comparison</button></section></div></article>
-<article><b>POSE LAB · FRONT VIEW</b>
+<article><b>POSE LAB · FIT 2</b>
 <p>Open the uncropped corrected T-pose or try the sample. Save your current project first.</p>
 <section><button id=robot>Robot sample</button><button id=wave>Wave</button><button id=restArms>Arms down</button></section>
 <p>Screen sides · positive angles move down from horizontal. Elbows bend relative to shoulders.</p><div>Left shoulder <output id=leftLiftValue>0°</output><input type=range aria-label="left Lift" id=leftLift min=-90 max=90 value=0></div><div>Left elbow <output id=leftBendValue>0°</output><input type=range aria-label="left Bend" id=leftBend min=-130 max=130 value=0></div><div>Right shoulder <output id=rightLiftValue>0°</output><input type=range aria-label="right Lift" id=rightLift min=-90 max=90 value=0></div><div>Right elbow <output id=rightBendValue>0°</output><input type=range aria-label="right Bend" id=rightBend min=-130 max=130 value=0></div><button class=primary id=poseApply>Apply pose</button><p>Fixed template · 943 × 1280 proportions. Plain backgrounds work best. Large rotations may crop the hands or reveal gaps.</p></article>
@@ -275,7 +275,78 @@ function sampleRig(){
  return c
 }
 on('robot',()=>{closeMedia();start(sampleRig())})
+// Segment a horizontal garment against the rows just beyond its silhouette.
+// All coordinates below use the 943 x 1280 front-view template.
+function sleeveFit(input,g,m,side,a,b){
+ const w=input.width,h=input.height,sx=w/943,sy=h/1280
+ const ix=x=>side?w-1-x:x
+ const y0=Math.floor(40*sy),rows=Math.ceil(570*sy)-y0
+ const patch=g.getImageData(0,y0,w,rows),d=patch.data,src=d.slice()
+ const design=m.getImageData(0,y0,w,rows),mask=design.data
+ const at=(x,y)=>4*((y-y0)*w+ix(x))
+ const row=y=>Math.round(y*sy)
+ // Estimate a repeat length for tiled or gridded backgrounds.
+ let period=row(150),best=Infinity
+ for(let p=row(139);p<=row(165);p++){
+  let cost=0
+  for(let x=0;x<245*sx;x+=4)for(let y=row(212);y<row(233);y++){
+   const i=at(x,y),j=at(x,y-p)
+   cost+=Math.abs(src[i+1]-src[j+1])
+  }
+  if(cost<best){best=cost;period=p}
+ }
+ const eased=x=>clamp(x)**2*(3-2*clamp(x))
+ const arm=mask.slice()
+ mask.fill(0)
+ for(let x=0;x<Math.floor(397*sx);x++){
+  const X=x/sx
+  let low=row(380),high=row(220)
+  for(let y=row(222);y<row(378);y++)if(arm[at(x,y)+3]){low=Math.min(low,y);high=y}
+  if(high<low)continue
+  const margin=row(X<76?7:14)
+  const top=low-margin,end=high+margin
+  // Learn the local background tolerance from unoccupied pixels.
+  const clean=at(x,top),other=at(x,end)
+  const diff=(i,j)=>Math.max(...[0,1,2,3].map(k=>Math.abs(src[i+k]-src[j+k])))
+  const tol=Math.min(17,Math.max(5,diff(clean,other)*.6))
+  const fg=y=>{
+   const i=at(x,y)
+   return Math.min(diff(i,clean),diff(i,other))>tol
+  }
+  if(X<290){
+   while(low>top+1&&fg(low-1))low--
+   while(high<end-1&&fg(high+1))high++
+   while(low<high-1&&!fg(low))low++
+   while(high>low+1&&!fg(high))high--
+  }
+  const bend=Math.sin(b/2),fold=Math.exp(-(((X-250)/34)**2))
+  const bag=Math.exp(-(((X-158)/66)**2))*Math.sin(a)
+  const mid=(high+low)/2,scale=1+.09*bag-.09*fold*Math.abs(bend)
+  for(let y=top;y<=end;y++){
+   const i=at(x,y)
+   const syy=Math.round(mid+(y-mid-row(4)*bag)/scale)
+   if(syy>=low&&syy<=high){
+    const from=at(x,syy)
+    const crease=1+.12*Math.sin((X-245)/4+(y-mid)/sy*.04)*fold*Math.abs(bend)
+    for(let k=0;k<3;k++)mask[i+k]=src[from+k]*crease
+    mask[i+3]=src[from+3]*clamp((Math.min(syy-low,high-syy)+.5)/Math.max(1,sy))
+   }
+   // Preserve the collar and the front plane of the shirt.
+   if(X>=336||y<top+1||y>=end)continue
+   const t=(y-top)/(end-top),j=at(x,y-period),l=at(x,y+period)
+   const mix=eased((X-274)/50)
+   const opacity=Math.min(1,(336-X)/12,(y-top)/3,(end-y)/3)
+   for(let k=0;k<4;k++){
+    const donor=src[j+k]*(1-t)+src[l+k]*t
+    const edge=src[clean+k]*(1-t)+src[other+k]*t
+    d[i+k]+=(donor*(1-mix)+edge*mix-src[i+k])*opacity
+   }
+  }
+ }
+ g.putImageData(patch,0,y0);m.putImageData(design,0,y0)
+}
 function poseRaster(input,angles){
+ check(input.width>=240&&input.height>=320,"Use a larger T-pose")
  const c=still(input),g=c.getContext('2d'),w=c.width,h=c.height
  const sx=w/943,sy=h/1280
  const layer=document.createElement('canvas');layer.width=w;layer.height=h
@@ -288,22 +359,17 @@ function poseRaster(input,angles){
   m.clearRect(0,0,943,1280)
   m.fill(sleeve)
   m.globalCompositeOperation='source-in';m.resetTransform();m.drawImage(input,0,0);m.globalCompositeOperation='source-over'
-  // Rebuild the revealed strip from the nearest rows above and below the old sleeve.
-  const y0=Math.floor(205*sy),rows=Math.ceil(390*sy)-y0
-  const band=g.getImageData(0,y0,w,rows),d=band.data,mask=m.getImageData(0,y0,w,rows).data
-  for(let x=0;x<w;x++){
-   let lo=rows,hi=-1
-   for(let y=0;y<rows;y++)if(mask[(y*w+x)*4+3]){lo=Math.min(lo,y);hi=y}
-   if(hi<0)continue
-   lo=Math.max(0,lo-1);hi=Math.min(rows-1,hi+1)
-   for(let y=lo+1;y<hi;y++){
-    const t=(y-lo)/(hi-lo)
-    for(let k=0;k<4;k++)d[4*(y*w+x)+k]=(1-t)*d[4*(lo*w+x)+k]+t*d[4*(hi*w+x)+k]
-   }
-  }
-  g.putImageData(band,0,y0)
+  sleeveFit(input,g,m,side,a,b)
+  // The upper arm passes behind a projected torso volume. Keep the original
+  // collar attached and restore the front of the garment after articulation.
+  const foreground=new Path2D('M 396 293 Q 326 310 322 381 Q 318 432 374 450 L 471 455 L 471 288 Z')
+  const front=new Path2D()
+  front.addPath(foreground,new DOMMatrix([sign*sx,0,0,sy,origin,0]))
+  // A lateral clearance limit keeps the elbow outside the torso.
+  const lift=Math.min(a,61*Math.PI/180)
+  const turn=b+(a-lift)
   // Rotate rigid pieces in pixel space to retain lengths at any resolution.
-  const shoulder=origin+sign*356*sx,elbow=origin+sign*250*sx,cy=296*sy
+  const shoulder=origin+sign*356*sx,elbow=origin+sign*235*sx,cy=296*sy
   function pivot(x,r){g.translate(x,cy);g.rotate(-sign*r);g.translate(-x,-cy)}
   function section(start,end){
    const x=side?w-end*sx:start*sx,width=(end-start)*sx
@@ -311,15 +377,22 @@ function poseRaster(input,angles){
   }
   function jointPiece(upper){
    g.save()
+   if(upper){
+    const cap=new Path2D()
+    cap.rect(side?shoulder:0,0,side?w-shoulder:shoulder,h)
+    cap.ellipse(shoulder,cy,31*sx,30*sy,0,0,2*Math.PI)
+    g.clip(cap)
+   }
    const cut=new Path2D()
    cut.arc(elbow,cy,Math.min(38*sy,40*sx),0,2*Math.PI)
    const extendRight=upper!==Boolean(side)
    cut.rect(extendRight?elbow:0,0,extendRight?w-elbow:elbow,h)
    g.clip(cut)
-   section(upper?205:0,upper?405:295)
+   section(upper?190:0,upper?405:280)
    g.restore()
   }
-  g.save();pivot(shoulder,a);jointPiece(true);pivot(elbow,b);jointPiece(false);g.restore()
+  g.save();pivot(shoulder,lift);jointPiece(true);pivot(elbow,turn);jointPiece(false);g.restore()
+  g.save();g.clip(front);g.drawImage(input,0,0);g.restore()
  }
  layer.width=0
  return c
